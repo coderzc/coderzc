@@ -107,25 +107,43 @@ def sync_release(release, commit, work):
         gitee("PATCH", f"releases/{target['id']}", *fields)
 
     uploaded = gitee("GET", f"releases/{target['id']}/attach_files?per_page=100")
-    have = {f["name"]: f for f in uploaded}
+    newest = {f["name"]: f for f in sorted(uploaded, key=lambda f: f["id"])}
 
-    def current(asset):
-        old = have.get(asset["name"])
-        if not old or old["size"] != asset["size"]:
-            return False
-        # Equal sizes are not enough for the program: compare its checksum file.
-        if asset["name"].endswith(CHECKSUM):
-            return curl("-L", old["browser_download_url"]) == (folder / asset["name"]).read_bytes()
-        return True
+    def same(name):
+        """Whether Gitee holds this small file with the same content."""
+        old = newest.get(name)
+        return bool(old) and curl("-L", old["browser_download_url"]) == (folder / name).read_bytes()
 
-    if len(have) == len(uploaded) == len(assets) and all(current(a) for a in assets):
-        print(f"{tag}: up to date")
-        return
-    for old in uploaded:
-        gitee("DELETE", f"releases/{target['id']}/attach_files/{old['id']}")
+    checksum = next(a["name"] for a in assets if a["name"].endswith(CHECKSUM))
+    # Equal sizes are not enough for the program, so its checksum file decides.
+    program = checksum[: -len(CHECKSUM)]
+    program_current = same(checksum) and any(
+        a["name"] == program and newest.get(program, {}).get("size") == a["size"] for a in assets)
+
+    keep, missing = set(), []
     for asset in assets:
-        gitee("POST", f"releases/{target['id']}/attach_files", file=folder / asset["name"])
-        print(f"{tag}: uploaded {asset['name']}")
+        name = asset["name"]
+        if name == program:
+            current = program_current
+        elif name == checksum:
+            current = program_current
+        else:
+            current = same(name)
+        if current:
+            keep.add(newest[name]["id"])
+        else:
+            missing.append(name)
+
+    # New files go up before old ones are removed, so the release is never empty.
+    # An upload takes minutes from a GitHub runner.
+    for name in missing:
+        gitee("POST", f"releases/{target['id']}/attach_files", file=folder / name)
+        print(f"{tag}: uploaded {name}")
+    stale = [f for f in uploaded if f["id"] not in keep]
+    for old in stale:
+        gitee("DELETE", f"releases/{target['id']}/attach_files/{old['id']}")
+    if not missing and not stale:
+        print(f"{tag}: up to date")
 
 
 def main():
