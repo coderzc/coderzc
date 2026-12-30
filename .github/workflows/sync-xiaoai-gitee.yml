@@ -2,7 +2,7 @@ name: Sync open-xiaoai-bridge to Gitee
 
 on:
   schedule:
-    - cron: '23,53 * * * *'
+    - cron: '13,28,43,58 * * * *'
     - cron: '40 3 1 * *' # monthly keepalive
   workflow_dispatch:
 
