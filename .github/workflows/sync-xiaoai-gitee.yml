@@ -1,0 +1,43 @@
+name: Sync open-xiaoai-bridge to Gitee
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+    - cron: '40 3 1 * *' # monthly keepalive
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    if: github.event.schedule != '40 3 1 * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Holds GITEE_TOKEN, and only the main branch may use it.
+    environment: gitee
+    concurrency: sync-xiaoai-gitee
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sync code and releases
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/sync_gitee.py
+
+  keepalive:
+    # GitHub stops the schedules of a public repository after 60 quiet days.
+    if: github.event.schedule == '40 3 1 * *'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Commit a timestamp
+        run: |
+          date -u +%FT%TZ > .github/keepalive
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .github/keepalive
+          git commit -m 'chore: keep scheduled workflows enabled'
+          git push
